@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Universal AI Chat</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  darkMode: 'class'
+}
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+<style>
+html, body {
+  height: 100%;
+}
+textarea {
+  resize: none;
+}
+.sidebar-transition {
+  transition: transform 0.3s ease;
+}
+</style>
+</head>
+
+<body class="bg-gray-50 dark:bg-gray-900 min-h-screen flex flex-col">
+
+<!-- Loading Fallback -->
+<div id="loading" class="fixed inset-0 flex items-center justify-center bg-white dark:bg-gray-900 z-50 text-gray-700 dark:text-gray-200">
+  Loading App...
+</div>
+
+<div id="app" class="flex flex-1 overflow-hidden">
+
+  <!-- Sidebar -->
+  <aside id="sidebar"
+    class="sidebar-transition fixed md:relative z-40 md:z-auto w-72 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 h-full transform -translate-x-full md:translate-x-0 flex flex-col">
+
+    <div class="p-4 flex justify-between items-center border-b dark:border-gray-700">
+      <span class="font-semibold">Chats</span>
+      <button id="closeSidebar" class="md:hidden">✕</button>
+    </div>
+
+    <div class="p-3">
+      <button id="newChatBtn" class="w-full bg-blue-600 text-white rounded px-3 py-2">New Chat</button>
+    </div>
+
+    <div id="chatList" class="flex-1 overflow-y-auto px-2 pb-4"></div>
+
+    <div class="p-3 border-t dark:border-gray-700 space-y-2">
+      <button id="settingsBtn" class="w-full text-left">⚙ Settings</button>
+      <button id="darkToggle" class="w-full text-left">🌙 Toggle Dark</button>
+    </div>
+
+  </aside>
+
+  <!-- Main -->
+  <div class="flex-1 flex flex-col relative">
+
+    <!-- Header -->
+    <div class="p-3 border-b dark:border-gray-700 flex items-center gap-3">
+      <button id="openSidebar" class="md:hidden">☰</button>
+      <h1 id="chatTitle" class="font-semibold">New Chat</h1>
+    </div>
+
+    <!-- Messages -->
+    <div id="messages" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
+
+    <!-- Input -->
+    <div class="sticky bottom-0 bg-gray-50 dark:bg-gray-900 border-t dark:border-gray-700 p-3">
+      <div class="flex gap-2">
+        <textarea id="userInput"
+          rows="1"
+          class="flex-1 border rounded px-3 py-2 dark:bg-gray-800 dark:border-gray-700"
+          placeholder="Message..."></textarea>
+        <button id="sendBtn" class="bg-blue-600 text-white px-4 rounded">Send</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Settings Modal -->
+<div id="settingsModal" class="fixed inset-0 hidden items-center justify-center bg-black bg-opacity-50 z-50">
+  <div class="bg-white dark:bg-gray-800 w-full max-w-md rounded p-6 space-y-4">
+    <h2 class="font-semibold text-lg">Settings</h2>
+    <input id="apiKeyInput" type="password" placeholder="OpenRouter API Key"
+      class="w-full border px-3 py-2 rounded dark:bg-gray-700" />
+    <input id="modelInput" type="text" placeholder="Model"
+      class="w-full border px-3 py-2 rounded dark:bg-gray-700"
+      value="deepseek/deepseek-r1:free" />
+    <textarea id="systemPromptInput"
+      class="w-full border px-3 py-2 rounded dark:bg-gray-700"
+      rows="3"
+      placeholder="System Prompt (optional)"></textarea>
+    <div class="flex justify-end gap-2">
+      <button id="closeSettings">Cancel</button>
+      <button id="saveSettings" class="bg-blue-600 text-white px-4 py-1 rounded">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+
+/* ===========================
+   STATE
+=========================== */
+
+let chats = JSON.parse(localStorage.getItem("chats") || "[]");
+let currentChatId = null;
+let apiKey = localStorage.getItem("apiKey") || "";
+let model = localStorage.getItem("model") || "deepseek/deepseek-r1:free";
+let darkMode = localStorage.getItem("darkMode") === "true";
+
+/* ===========================
+   INIT
+=========================== */
+
+if (darkMode) document.documentElement.classList.add("dark");
+
+if (chats.length === 0) createNewChat();
+else currentChatId = chats[0].id;
+
+renderChats();
+renderMessages();
+
+document.getElementById("loading").style.display = "none";
+
+/* ===========================
+   UTIL
+=========================== */
+
+function saveState(){
+  localStorage.setItem("chats", JSON.stringify(chats));
+}
+
+function createNewChat(){
+  const chat = {
+    id: Date.now(),
+    title: "New Chat",
+    messages: [],
+    systemPrompt: ""
+  };
+  chats.unshift(chat);
+  currentChatId = chat.id;
+  saveState();
+  renderChats();
+  renderMessages();
+}
+
+function getCurrentChat(){
+  return chats.find(c => c.id === currentChatId);
+}
+
+/* ===========================
+   RENDER
+=========================== */
+
+function renderChats(){
+  const list = document.getElementById("chatList");
+  list.innerHTML = "";
+  chats.forEach(chat => {
+    const div = document.createElement("div");
+    div.className = "p-2 rounded cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-700 flex justify-between";
+    div.innerHTML = `
+      <span class="truncate">${chat.title}</span>
+      <div class="flex gap-2 text-sm">
+        <button onclick="renameChat(${chat.id})">✎</button>
+        <button onclick="deleteChat(${chat.id})">🗑</button>
+      </div>
+    `;
+    div.onclick = () => {
+      currentChatId = chat.id;
+      renderMessages();
+    };
+    list.appendChild(div);
+  });
+}
+
+window.renameChat = function(id){
+  const name = prompt("Rename chat:");
+  if(!name) return;
+  const chat = chats.find(c=>c.id===id);
+  if(chat){ chat.title = name; saveState(); renderChats(); }
+};
+
+window.deleteChat = function(id){
+  chats = chats.filter(c=>c.id!==id);
+  if(chats.length===0) createNewChat();
+  else currentChatId = chats[0].id;
+  saveState();
+  renderChats();
+  renderMessages();
+};
+
+function renderMessages(){
+  const container = document.getElementById("messages");
+  container.innerHTML = "";
+  const chat = getCurrentChat();
+  document.getElementById("chatTitle").innerText = chat.title;
+
+  chat.messages.forEach(msg=>{
+    const div = document.createElement("div");
+    div.className = msg.role==="user" ? "text-right" : "text-left";
+    div.innerHTML = `
+      <div class="inline-block max-w-xl px-4 py-2 rounded 
+      ${msg.role==="user"?"bg-blue-600 text-white":"bg-gray-200 dark:bg-gray-700"}">
+      ${marked.parse(msg.content)}
+      </div>
+    `;
+    container.appendChild(div);
+  });
+
+  container.scrollTop = container.scrollHeight;
+}
+
+/* ===========================
+   STREAMING
+=========================== */
+
+async function sendMessage(){
+  const input = document.getElementById("userInput");
+  const text = input.value.trim();
+  if(!text) return;
+  if(!apiKey){ alert("Add API key in settings"); return; }
+
+  const chat = getCurrentChat();
+  chat.messages.push({role:"user", content:text});
+  chat.messages.push({role:"assistant", content:""});
+  input.value = "";
+  renderMessages();
+  saveState();
+
+  const assistantMsg = chat.messages[chat.messages.length-1];
+
+  try{
+    const response = await fetch("https://openrouter.ai/api/v1/chat/completions",{
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "Authorization":"Bearer "+apiKey
+      },
+      body: JSON.stringify({
+        model:model,
+        stream:true,
+        messages:[
+          ...(chat.systemPrompt ? [{role:"system", content:chat.systemPrompt}] : []),
+          ...chat.messages.filter(m=>m.role!=="assistant" || m.content!=="")
+        ]
+      })
+    });
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    while(true){
+      const {value, done} = await reader.read();
+      if(done) break;
+      const chunk = decoder.decode(value);
+      const lines = chunk.split("\n");
+      for(const line of lines){
+        if(line.startsWith("data: ")){
+          const json = line.replace("data: ","");
+          if(json==="[DONE]") break;
+          try{
+            const parsed = JSON.parse(json);
+            const token = parsed.choices?.[0]?.delta?.content;
+            if(token){
+              assistantMsg.content += token;
+              renderMessages();
+              saveState();
+            }
+          }catch{}
+        }
+      }
+    }
+
+  }catch(err){
+    assistantMsg.content = "Error: "+err.message;
+    renderMessages();
+  }
+}
+
+/* ===========================
+   EVENTS
+=========================== */
+
+document.getElementById("sendBtn").onclick = sendMessage;
+document.getElementById("userInput").addEventListener("keydown",e=>{
+  if(e.key==="Enter" && !e.shiftKey){
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+document.getElementById("newChatBtn").onclick = createNewChat;
+
+document.getElementById("settingsBtn").onclick = ()=>{
+  document.getElementById("settingsModal").classList.remove("hidden");
+  document.getElementById("apiKeyInput").value = apiKey;
+  document.getElementById("modelInput").value = model;
+  document.getElementById("systemPromptInput").value = getCurrentChat().systemPrompt || "";
+};
+
+document.getElementById("closeSettings").onclick = ()=>{
+  document.getElementById("settingsModal").classList.add("hidden");
+};
+
+document.getElementById("saveSettings").onclick = ()=>{
+  apiKey = document.getElementById("apiKeyInput").value.trim();
+  model = document.getElementById("modelInput").value.trim();
+  getCurrentChat().systemPrompt = document.getElementById("systemPromptInput").value.trim();
+  localStorage.setItem("apiKey", apiKey);
+  localStorage.setItem("model", model);
+  saveState();
+  document.getElementById("settingsModal").classList.add("hidden");
+};
+
+document.getElementById("darkToggle").onclick = ()=>{
+  darkMode = !darkMode;
+  document.documentElement.classList.toggle("dark");
+  localStorage.setItem("darkMode", darkMode);
+};
+
+document.getElementById("openSidebar").onclick = ()=>{
+  document.getElementById("sidebar").classList.remove("-translate-x-full");
+};
+
+document.getElementById("closeSidebar").onclick = ()=>{
+  document.getElementById("sidebar").classList.add("-translate-x-full");
+};
+
+})();
+</script>
+
+</body>
+</html>
